@@ -37,6 +37,8 @@ import java.util.Set;
 import java.util.TreeSet;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import org.springframework.beans.BeanWrapper;
 import org.springframework.beans.InvalidPropertyException;
@@ -64,6 +66,7 @@ import org.springframework.format.support.DefaultFormattingConversionService;
 import org.springframework.format.support.FormattingConversionService;
 import org.springframework.lang.Nullable;
 import org.springframework.tests.sample.beans.BeanWithObjectProperty;
+import org.springframework.util.AutoPopulatingList;
 import org.springframework.util.ObjectUtils;
 import org.springframework.util.StringUtils;
 
@@ -1918,6 +1921,56 @@ public class DataBinderTests {
 			.satisfies(ex -> assertThat(ex.getRootCause()).isInstanceOf(IndexOutOfBoundsException.class));
 	}
 
+	@Test  // gh-37634
+	public void testAutoGrowSelfPopulatingRawListWithinDefaultLimit() {
+		// Bean property access only: DirectFieldBindingResult does not apply the
+		// DataBinder's auto-grow collection limit in this version, so direct field
+		// access keeps rejecting out-of-bounds indexes on a raw List.
+		RawListForm form = new RawListForm();
+		DataBinder binder = new DataBinder(form, "form");
+		MutablePropertyValues mpvs = new MutablePropertyValues();
+		mpvs.add("items[255].name", "test");
+		binder.bind(mpvs);
+
+		List<?> items = form.getItems();
+		assertThat(items).hasSize(256).element(255)
+			.isInstanceOfSatisfying(TestBean.class, bean -> assertThat(bean.getName()).isEqualTo("test"));
+	}
+
+	@Test  // gh-37634
+	public void testAutoGrowSelfPopulatingRawListBeyondDefaultLimit() {
+		// Bean property access only: DirectFieldBindingResult does not apply the
+		// DataBinder's auto-grow collection limit in this version.
+		RawListForm form = new RawListForm();
+		DataBinder binder = new DataBinder(form, "form");
+		MutablePropertyValues mpvs = new MutablePropertyValues();
+		mpvs.add("items[256].name", "test");
+
+		assertThatExceptionOfType(InvalidPropertyException.class).isThrownBy(() ->
+				binder.bind(mpvs))
+			.withMessageContaining("Cannot get element with index 256 from List of size 0");
+		List<?> items = form.getItems();
+		assertThat(items).isEmpty();
+	}
+
+	@ParameterizedTest(name = "directFieldAccess = {0}")
+	@ValueSource(booleans = {false, true})
+	public void testAutoGrowSelfPopulatingRawListRejectsLargeIndex(boolean directFieldAccess) {
+		RawListForm form = new RawListForm();
+		DataBinder binder = new DataBinder(form, "form");
+		if (directFieldAccess) {
+			binder.initDirectFieldAccess();
+		}
+		MutablePropertyValues mpvs = new MutablePropertyValues();
+		mpvs.add("items[100000000].name", "test");
+
+		assertThatExceptionOfType(InvalidPropertyException.class).isThrownBy(() ->
+				binder.bind(mpvs))
+			.withMessageContaining("Cannot get element with index 100000000 from List of size 0");
+		List<?> items = form.getItems();
+		assertThat(items).isEmpty();
+	}
+
 	@Test
 	public void testNestedGrowingList() {
 		Form form = new Form();
@@ -2279,6 +2332,21 @@ public class DataBinderTests {
 
 		public Map<String, Object> getF() {
 			return f;
+		}
+	}
+
+
+	@SuppressWarnings("rawtypes")
+	private static class RawListForm {
+
+		private List items = new AutoPopulatingList<>(TestBean.class);
+
+		public List getItems() {
+			return this.items;
+		}
+
+		public void setItems(List items) {
+			this.items = items;
 		}
 	}
 
