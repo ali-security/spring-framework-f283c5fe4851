@@ -787,6 +787,43 @@ public class DataBinderTests {
 		assertThat(ObjectUtils.containsElement(disallowedFields, "someMap[key4]")).isTrue();
 	}
 
+	@ParameterizedTest  // CVE-2026-59374
+	@ValueSource(strings = {"spouse.[.name", "spouse.].name", "spouse.[[.name",
+			"spouse.]].name", "spouse.][.name", "spouse.[X.name", "spouse.X[.name"})
+	public void testBindingWithDisallowedNestedFieldAndUnbalancedBrackets(String field) {
+		TestBean spouse = new TestBean("Kerry");
+		TestBean rod = new TestBean(spouse);
+		DataBinder binder = new DataBinder(rod);
+		binder.setDisallowedFields("spouse.name");
+
+		MutablePropertyValues pvs = new MutablePropertyValues();
+		pvs.add(field, "Mallory");
+		binder.bind(pvs);
+
+		assertThat(spouse.getName()).isEqualTo("Kerry");
+	}
+
+	@Test  // CVE-2026-59374
+	public void testBindingWithDisallowedIndexedFieldAndTrailingCharacters() {
+		TestBean rod = new TestBean();
+		DataBinder binder = new DataBinder(rod);
+		binder.setDisallowedFields("someMap[key1]");
+		MutablePropertyValues pvs = new MutablePropertyValues();
+		pvs.add("someMap[key1]x", "value1");
+		assertThatExceptionOfType(InvalidPropertyException.class).isThrownBy(() ->
+				binder.bind(pvs));
+		assertThat(rod.getSomeMap().get("key1")).isNull();
+
+		IndexedTestBean tb = new IndexedTestBean();
+		DataBinder nestedBinder = new DataBinder(tb);
+		nestedBinder.setDisallowedFields("map[key1].name");
+		MutablePropertyValues nestedPvs = new MutablePropertyValues();
+		nestedPvs.add("map[key1]x.name", "Mallory");
+		assertThatExceptionOfType(InvalidPropertyException.class).isThrownBy(() ->
+				nestedBinder.bind(nestedPvs));
+		assertThat(((TestBean) tb.getMap().get("key1")).getName()).isEqualTo("name4");
+	}
+
 	/**
 	 * Tests for required field, both null, non-existing and empty strings.
 	 */
